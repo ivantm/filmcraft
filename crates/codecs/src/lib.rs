@@ -13,7 +13,7 @@
 //! - [`MpegSource`]: MPEG-2 transport streams (`.ts`, `.m2ts`, `.mts`), program streams (`.mpg`,
 //!   `.vob`, `.mod`) and MPEG-1/2 video elementary streams: MPEG-1/2, H.264 and HEVC video; MPEG
 //!   audio, AAC (ADTS / LATM), AC-3 and LPCM.
-//! - [`AviSource`]: AVI (OpenDML included): Motion JPEG, H.264, HEVC and uncompressed video; PCM,
+//! - [`AviSource`]: AVI (OpenDML included): Motion JPEG, H.264, HEVC, FFV1 and uncompressed video; PCM,
 //!   MP3 / MP2 and AC-3 audio.
 //! - [`AudioFileSource`]: standalone compressed audio files (MP3, FLAC, AIFF, …).
 //! - [`Y4mSource`]: uncompressed YUV4MPEG2 (`.y4m`) video, frames read on demand.
@@ -24,6 +24,7 @@
 pub mod apv;
 pub mod audio;
 pub mod avi;
+pub mod ffv1;
 pub mod gop;
 pub mod hw;
 mod hw_frame;
@@ -78,7 +79,7 @@ impl From<CodecError> for filmcraft_media::MediaError {
 }
 
 /// Our own (pure-Rust) decoders, in the order they are tried.
-const BUILTIN_FACTORIES: [VideoDecoderFactory; 11] = [
+const BUILTIN_FACTORIES: [VideoDecoderFactory; 12] = [
     video::h264_factory,
     video::hevc_factory,
     video::vp8_factory,
@@ -87,6 +88,7 @@ const BUILTIN_FACTORIES: [VideoDecoderFactory; 11] = [
     video::apv_factory,
     video::prores_factory,
     video::dnx_factory,
+    ffv1::ffv1_factory,
     video::mjpeg_factory,
     video::mpeg2_factory,
     video::raw_factory,
@@ -204,6 +206,8 @@ mod aac_pce_tests;
 mod audio_timing_tests;
 #[cfg(test)]
 mod avi_tests;
+#[cfg(test)]
+mod ffv1_tests;
 #[cfg(test)]
 mod mjpeg_tests;
 #[cfg(test)]

@@ -1,6 +1,6 @@
 # Codec parity
 
-> **Last reviewed:** 2026-10-10 · **Last updated:** 2026-12-09 · **Change:** minor (Dolby Vision HEVC plays its base layer; profile 5 is refused, #5735) · **Target:** Adobe Premiere Pro 2026 (26.5.2) and Media Encoder 2026
+> **Last reviewed:** 2026-10-10 · **Last updated:** 2026-12-14 · **Change:** minor (FFV1 version 3 decodes from Matroska, AVI, MP4 and MOV) · **Target:** Adobe Premiere Pro 2026 (26.5.2) and Media Encoder 2026
 
 Video and audio codecs, decode and encode, with fidelity and how each is tested. Containers,
 project and interchange files are in [file-format-parity.md](file-format-parity.md); hardware
@@ -23,6 +23,7 @@ contents). Percent is ready-for-real-work for that codec: depth, profiles, speed
 | AV1 | decode (hardware on Windows); export through Media Encoder plug-ins / recent versions | own decoder Main 8/10-bit, all tools, film grain, bit-exact vs libdav1d on 41 vectors; hardware on Windows | none | slow in software (~4 fps 1080p single-thread) | 55% | 30–50 h (encoder + speed) |
 | VP9 | not a Premiere import format on all versions | own decoder profiles 0–3, 8/10/12-bit, bit-exact on 50+ fixtures, frame threading | none | conformance | ahead | — |
 | APV (RFC 9924) | — (Samsung's pro codec; not in Premiere) | own decode | own encode | spec tests | ahead | — |
+| FFV1 (RFC 9043, archival lossless) | not checked against Adobe's list | own decode (craft-video): version 3, range coder, keyframes; Y'CbCr and RGB, gray, alpha, 8 to 16 bits, any frame size; Matroska (`V_FFV1` and VfW), AVI, MP4 / MOV (`glbl`); subsamplings other than 4:2:0 / 4:2:2 / 4:4:4 repeated out; RGB above 8 bits as linear float, so a clip's input colour space setting doesn't apply to it; frames over 1 GiB refused; **no** Golomb-Rice coder, versions 0 / 1 or inter frames (storytold/craft-libs#4043, fix in storytold/craft-libs#4044), so files from ffmpeg's defaults show the unreadable slate | none (craft-video has a version 3 encoder; not wired to export) | lossless round trips through each container against craft-video's encoder; ffmpeg as oracle in craft-libs only | 40% | 4–8 h after storytold/craft-libs#4044 |
 | MPEG-2 / MPEG-1 | decode incl. 4:2:2 (IMX, XDCAM); encode DVD / Blu-ray / MXF | own decoder (4:2:2, interlaced, field pictures, IEEE 1180 IDCT) | **none** | conformance fixtures | 60% | 20–35 h (encoder) |
 | Motion JPEG | decode + encode | yes | yes (MOV) | — | 90% | — |
 | JPEG 2000 (MXF, DCP) | decode + encode (Kakadu) | none | none | — | 0% | 40–70 h |
@@ -62,6 +63,7 @@ contents). Percent is ready-for-real-work for that codec: depth, profiles, speed
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-14 | minor | FFV1: version 3 (range coder, keyframes) decodes from Matroska, AVI, MP4 and MOV through craft-video; the Golomb-Rice coder, versions 0 / 1 and inter frames show the unreadable slate until storytold/craft-libs#4044 (issue storytold/craft-libs#4043) |
 | 2026-12-09 | minor | HEVC: Dolby Vision plays as its base layer and the clip's information names the configuration; profile 5 is refused at import, and a clip that has one shows the unreadable slate and keeps its sound (#5735) |
 | 2026-12-09 | minor | H.264: High 10 and High 4:2:2 (4:2:0 and 4:2:2, 8 to 10 bits) decode in software (storytold/craft-libs#7041, #5761); interlaced, 4:4:4 and lossless are still refused; the parity score is not re-measured |
 | 2026-12-07 | minor | HEVC: Main 4:2:2 10 decodes in software (storytold/craft-libs#1087); the parity score is not re-measured |

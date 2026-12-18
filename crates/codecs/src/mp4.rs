@@ -354,8 +354,10 @@ impl Mp4Source {
                 codec: codec_label(&entry.codec),
                 pixel_format: pixfmt_label(&entry.codec),
                 color,
-                // ProRes 4444 alpha comes from its first frame header (`open_reader`)
-                has_alpha: matches!(&entry.codec, CodecConfig::Apv(a) if a.chroma_format_idc == 4),
+                // ProRes 4444 alpha comes from its first frame header (`open_reader`); FFV1's from
+                // its configuration record
+                has_alpha: matches!(&entry.codec, CodecConfig::Apv(a) if a.chroma_format_idc == 4)
+                    || crate::ffv1::entry_params(entry).is_some_and(|p| crate::ffv1::configured_alpha(&p)),
                 bitrate,
                 hdr: entry.video.as_ref().and_then(|v| hdr_metadata(v.mastering_display.as_ref(), v.content_light)),
                 color_assumed: Some(assumed),
@@ -809,6 +811,7 @@ pub(crate) fn codec_label(c: &CodecConfig) -> String {
         CodecConfig::Hevc(_) => "HEVC".into(),
         CodecConfig::Vp9(c) => format!("VP9 (Profile {})", c.profile),
         CodecConfig::Unknown { fourcc, .. } if fourcc.0 == *b"vp08" => "VP8".into(),
+        CodecConfig::Unknown { fourcc, .. } if fourcc.0 == crate::ffv1::FOURCC => "FFV1".into(),
         CodecConfig::Unknown { fourcc, .. } if fourcc.0 == *b"raw " => "Uncompressed RGB".into(),
         CodecConfig::Unknown { fourcc, .. } if fourcc.0 == *b"2vuy" => "Uncompressed YUV 4:2:2".into(),
         CodecConfig::Unknown { fourcc, .. } if fourcc.0 == *b"v210" => "Uncompressed YUV 4:2:2 10-bit".into(),

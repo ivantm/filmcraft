@@ -1,8 +1,9 @@
 //! Matroska/WebM media source (`filmcraft-matroska` demux, GOP-aware video via [`crate::gop`]).
 //!
 //! Video codecs are mapped onto ISO-BMFF sample entries so the same decoder factories serve both
-//! containers (H.264, HEVC, VP9, AV1, ProRes, MJPEG). Audio: AAC and Opus
-//! via our decoders, PCM directly, MP3/FLAC/Vorbis via the bootstrap decoders.
+//! containers (H.264, HEVC, VP9, AV1, APV, ProRes, MJPEG, MPEG-1/2). FFV1, which takes its picture
+//! size from the container, gets the track's codec parameters instead ([`crate::ffv1`]). Audio:
+//! AAC and Opus via our decoders, PCM directly, MP3/FLAC/Vorbis via the bootstrap decoders.
 //!
 //! Opus (`A_OPUS`): `CodecPrivate` is the `OpusHead`; output is always 48 kHz. The demuxer
 //! subtracts `CodecDelay` from timestamps, so the pre-skip samples land before zero and are never
@@ -62,6 +63,8 @@ pub struct MkvSource {
     vtrack: Option<usize>,
     /// Video codec as an ISO-BMFF sample entry (for the decoder factories).
     ventry: Option<SampleEntry>,
+    /// An FFV1 video track's codec parameters ([`crate::ffv1::Ffv1Decoder`]), with its full size.
+    ffv1: Option<craft_media::CodecParams>,
     video: GopCache,
     /// Look frames up by the start of their frame: the video track's timestamp unit is half a frame
     /// or longer and its samples sit on the nominal frame grid ([`crate::gop::snap_coarse_units`]).
@@ -509,6 +512,8 @@ fn codec_label(c: &Codec) -> String {
         Codec::Pcm { bits, float, .. } => format!("PCM {bits}-bit{}", if *float { " float" } else { "" }),
         Codec::Mp3 => "MP3".into(),
         Codec::Mp2 | Codec::Mp1 => "MPEG Audio".into(),
+        Codec::Other(id) if id == "V_FFV1" => "FFV1".into(),
+        Codec::VfwFourcc { fourcc, .. } if *fourcc == crate::ffv1::FOURCC => "FFV1".into(),
         Codec::Other(id) if id == "V_MPEG2" => "MPEG-2 Video".into(),
         Codec::Other(id) if id == "V_MPEG1" => "MPEG-1 Video".into(),
         Codec::Other(id) if id.starts_with("A_DTS") => "DTS".into(),
@@ -573,6 +578,7 @@ impl MkvSource {
         };
         let mut explicit_color = None;
         let mut ventry = None;
+        let mut ffv1 = None;
         // display rotation from the track's Projection (portrait phone video is stored landscape)
         let rotation = vtrack.and_then(|i| file.tracks[i].video.as_ref()).and_then(|v| v.display_rotation()).unwrap_or(0);
         let video = vtrack.map(|i| -> crate::Result<VideoStreamInfo> {
@@ -594,6 +600,7 @@ impl MkvSource {
                 }
             };
             ventry = sample_entry(&t.codec, &t.codec_private, t.video.as_ref(), w as u16, h as u16);
+            ffv1 = Some(t.codec_params()).filter(|p| p.codec == craft_media::CodecId::Ffv1);
             // as the decoder gets it: lacing split, stripped headers put back
             let first_sample_size = t.sample_size(0).unwrap_or(0);
             let first_sample = || {
@@ -617,7 +624,8 @@ impl MkvSource {
                 codec: codec_label(&t.codec),
                 pixel_format: String::new(),
                 color,
-                has_alpha: v.alpha_mode != 0,
+                // Matroska's AlphaMode, or FFV1's own transparency plane
+                has_alpha: v.alpha_mode != 0 || ffv1.as_ref().is_some_and(crate::ffv1::configured_alpha),
                 bitrate,
                 hdr: v.color.as_ref().and_then(hdr_metadata),
                 color_assumed: Some(assumed),
@@ -666,7 +674,7 @@ impl MkvSource {
             let (n, d) = tb(t);
             crate::gop::snap_coarse_units(t.samples.iter().map(|s| s.pts), n, d, v.frame_rate)
         });
-        Ok(Self { info, bytes, file, vtrack, ventry, video: GopCache::new(explicit_color).with_rotation(rotation), snap, alpha, audios })
+        Ok(Self { info, bytes, file, vtrack, ventry, ffv1, video: GopCache::new(explicit_color).with_rotation(rotation), snap, alpha, audios })
     }
 
     fn read(&self, track: usize, i: usize) -> crate::Result<Vec<u8>> {
@@ -811,6 +819,9 @@ impl VideoSamples for MkvVideo<'_> {
         self.src.file.tracks.get(self.track)?.sample_size(i)
     }
     fn make_decoder(&self) -> crate::Result<Box<dyn VideoDecoder>> {
+        if let Some(params) = &self.src.ffv1 {
+            return Ok(Box::new(crate::ffv1::Ffv1Decoder::new(params)?));
+        }
         let Some(e) = &self.src.ventry else {
             return Err(CodecError::Unsupported(format!("no decoder for {} video", codec_label(&self.src.file.tracks[self.track].codec))));
         };

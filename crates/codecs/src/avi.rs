@@ -1,11 +1,11 @@
 //! AVI media source (`filmcraft-avi` demux, GOP-aware video via [`crate::gop`]).
 //!
 //! Video: Motion JPEG (frames without their own Huffman tables get the standard ones), H.264 and
-//! HEVC (Annex B byte streams, our decoders), and uncompressed RGB / YUV ([`RawFormat`]). A frame
-//! slot with an empty chunk (a "drop frame") repeats the picture before it. MPEG-4 Part 2
-//! (DivX / Xvid) and DV have no decoder yet: their streams are listed and report the codec. The
-//! pixel aspect is the frame aspect ratio of the stream's OpenDML video properties header
-//! (`vprp`), where the file has one; without it pixels are square.
+//! HEVC (Annex B byte streams, our decoders), FFV1 ([`crate::ffv1`]) and uncompressed RGB / YUV
+//! ([`RawFormat`]). A frame slot with an empty chunk (a "drop frame") repeats the picture before
+//! it. MPEG-4 Part 2 (DivX / Xvid) and DV have no decoder yet: their streams are listed and report
+//! the codec. The pixel aspect is the frame aspect ratio of the stream's OpenDML video properties
+//! header (`vprp`), where the file has one; without it pixels are square.
 //!
 //! Audio: PCM (integer and float) straight from the chunks; MPEG audio (MP3, MP2) and AC-3 frames,
 //! which AVI chunks need not follow, are found again across chunk boundaries
@@ -34,6 +34,8 @@ enum VCodec {
     Jpeg,
     H264,
     Hevc,
+    /// FFV1, with the stream's codec parameters (configuration record, full size).
+    Ffv1(craft_media::CodecParams),
     Raw(RawFormat),
     /// No decoder: the codec's name.
     Unsupported(String),
@@ -45,7 +47,7 @@ fn fourcc_text(f: [u8; 4]) -> String {
 }
 
 /// The decoder for a video stream and its label.
-fn video_codec(b: &BitmapInfo) -> (VCodec, String) {
+fn video_codec(s: &craft_media::avi::Stream, b: &BitmapInfo) -> (VCodec, String) {
     if let Some(raw) = RawFormat::from_avi(b.compression, b.bit_count) {
         return (VCodec::Raw(raw), raw.label().into());
     }
@@ -55,6 +57,7 @@ fn video_codec(b: &BitmapInfo) -> (VCodec, String) {
         b"MJPG" | b"AVRN" | b"LJPG" | b"JPGL" | b"DMB1" | b"JPEG" | b"MJPA" => (VCodec::Jpeg, "Motion JPEG".into()),
         b"H264" | b"X264" | b"AVC1" | b"DAVC" | b"VSSH" => (VCodec::H264, "H.264".into()),
         b"HEVC" | b"H265" | b"HEV1" | b"HVC1" | b"X265" => (VCodec::Hevc, "HEVC".into()),
+        b"FFV1" => (VCodec::Ffv1(s.codec_params()), "FFV1".into()),
         b"DIVX" | b"DX50" | b"XVID" | b"FMP4" | b"MP4V" | b"M4S2" | b"3IV2" | b"DIV3" | b"MP43" | b"MP42" => {
             (VCodec::Unsupported("MPEG-4 Part 2 (DivX / Xvid)".into()), "MPEG-4 Part 2 (DivX / Xvid)".into())
         }
@@ -367,10 +370,11 @@ impl AviSource {
             (VCodec::Unsupported(String::new()), Vec::new(), 0i64, FrameRate::new(25, 1), false, None);
         if let Some(vs) = vstream.and_then(|i| file.streams.get(i)) {
             let b = vs.video.clone().unwrap_or_default();
-            let (codec, label) = video_codec(&b);
+            let (codec, label) = video_codec(vs, &b);
             rate = FrameRate::new(i64::from(vs.rate), i64::from(vs.scale));
             bottom_up = b.height > 0;
             let (w, h) = (b.width.unsigned_abs(), b.height.unsigned_abs());
+            let has_alpha = matches!(&codec, VCodec::Ffv1(params) if crate::ffv1::configured_alpha(params));
             for (k, c) in vs.chunks.iter().enumerate() {
                 if c.size == 0 {
                     continue;
@@ -444,7 +448,7 @@ impl AviSource {
                 codec: label,
                 pixel_format: String::new(),
                 color: crate::stream_color::resolve(w, h, &[]),
-                has_alpha: false,
+                has_alpha,
                 bitrate,
                 hdr: None,
                 color_assumed: Some(crate::stream_color::assumed(&[])),
@@ -630,6 +634,7 @@ impl VideoSamples for AviVideo<'_> {
             VCodec::Jpeg => make_video_decoder(&SampleEntry::jpeg(w, h)),
             VCodec::H264 => Ok(Box::new(crate::video::H264Decoder::annexb())),
             VCodec::Hevc => Ok(Box::new(crate::video::HevcDecoder::annexb())),
+            VCodec::Ffv1(params) => Ok(Box::new(crate::ffv1::Ffv1Decoder::new(params)?)),
             VCodec::Raw(f) => Ok(Box::new(RawVideoDecoder::new(*f, v.width, v.height, self.src.bottom_up)?)),
             VCodec::Unsupported(name) => Err(CodecError::Unsupported(format!("no decoder for {name} video"))),
         }
